@@ -1,0 +1,150 @@
+{
+  "entities": {
+    "Transaction": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Transaction",
+      "type": "object",
+      "description": "Represents a financial transaction, either money given or taken.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the transaction."
+        },
+        "date": {
+          "type": "string",
+          "description": "The date of the transaction.",
+          "format": "date-time"
+        },
+        "amount": {
+          "type": "number",
+          "description": "The amount of money involved in the transaction."
+        },
+        "interestRate": {
+          "type": "number",
+          "description": "The interest rate applicable to the transaction."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name associated with the transaction (e.g., giver/receiver name)."
+        },
+        "contact": {
+          "type": "string",
+          "description": "Contact information for the other party involved in the transaction."
+        },
+        "modeOfPayment": {
+          "type": "string",
+          "description": "The method used for payment (e.g., cash, check, online transfer)."
+        },
+        "screenshot": {
+          "type": "string",
+          "description": "URL or path to a screenshot associated with the transaction (optional).",
+          "format": "uri"
+        },
+        "type": {
+          "type": "string",
+          "description": "Indicates whether the transaction is 'Given' or 'Taken'."
+        },
+        "accountId": {
+          "type": "string",
+          "description": "Reference to Account. (Relationship: Account 1:N Transaction)"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "amount",
+        "interestRate",
+        "name",
+        "contact",
+        "modeOfPayment",
+        "type",
+        "accountId"
+      ]
+    },
+    "Account": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Account",
+      "type": "object",
+      "description": "Represents a profile for a giver or receiver, linking transactions and tracking balances.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the account."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the account holder (giver/receiver)."
+        },
+        "contact": {
+          "type": "string",
+          "description": "Contact information for the account holder."
+        },
+        "totalOutstandingBalance": {
+          "type": "number",
+          "description": "The total outstanding balance for the account."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "contact",
+        "totalOutstandingBalance"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}/accounts/{accountId}",
+        "definition": {
+          "entityName": "Account",
+          "schema": {
+            "$ref": "#/backend/entities/Account"
+          },
+          "description": "Stores user account information.  Path-based ownership enforced via the 'userId' path parameter. Includes denormalized 'userId' for authorization independence.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The ID of the user who owns the account."
+            },
+            {
+              "name": "accountId",
+              "description": "The unique ID of the account."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/accounts/{accountId}/transactions/{transactionId}",
+        "definition": {
+          "entityName": "Transaction",
+          "schema": {
+            "$ref": "#/backend/entities/Transaction"
+          },
+          "description": "Stores transaction data associated with a specific account. Path-based ownership enforced via the 'userId' and 'accountId' path parameters. Includes denormalized 'userId' and 'accountId' for authorization independence.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The ID of the user who owns the account."
+            },
+            {
+              "name": "accountId",
+              "description": "The ID of the account to which the transaction belongs."
+            },
+            {
+              "name": "transactionId",
+              "description": "The unique ID of the transaction."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "The Firestore data structure is designed to ensure authorization independence and support the application's core features. It leverages path-based ownership for user data and denormalization to avoid complex security rules and `get()` calls. The structure supports secure list operations (QAPs) by segregating data based on ownership.  Specifically, user-owned accounts and transactions are nested under `/users/{userId}`. This makes it simple to restrict access based on `request.auth.uid`. No custom claims are required as roles are managed implicitly by the document ownership. Account and Transaction data are segregated into separate collections to simplify rules and enforce a homogeneous security posture.  All documents within these collections share the same security requirements.  Finally, denormalization is key. For example, if collaborative features are added later (e.g., shared accounts), the `Account` document would need a `members` map, which then gets copied to associated `Transaction` documents."
+  }
+}

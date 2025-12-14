@@ -1,0 +1,143 @@
+/**
+ * Core Philosophy:
+ * This ruleset enforces a strict user-ownership model where all data is private.
+ * Each user can only access the data tree nested under their own user ID. This
+ * ensures that accounts and transactions are completely isolated between users.
+ *
+ * Data Structure:
+ * All user-specific data is organized hierarchically under the `/users/{userId}`
+ * path. This structure includes a user's `accounts` and the `transactions`
+ * within each account. This path-based nesting is the foundation of the security model.
+ *
+ * Key Security Decisions:
+ * - All access requires authentication; there is no public data.
+ * - Listing of top-level user documents is implicitly disallowed as there is no
+ *   rule matching `/users`.
+ * - Authorization is based on the `{userId}` wildcard in the path matching the
+ *   authenticated user's UID.
+ * - The default security posture is to deny all access unless explicitly granted
+ *   to the document owner.
+ *
+ * Denormalization for Authorization:
+ * To ensure fast and secure authorization checks without costly `get()` calls,
+ * we enforce the denormalization of ownership data. Specifically, every `Account`
+ * and `Transaction` document must contain a `userId` field that matches the
+ * `{userId}` from the path. This creates a redundant but secure link between
+ * the data and its owner, which is validated on every write operation.
+ *
+ * Structural Segregation:
+ * The data model naturally segregates each user's private data into its own
+ * document tree, which is the most secure and performant pattern for this type of
+ * application. There are no mixed-privacy collections.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions for auth and validation
+    // -----------------------------------------
+
+    /**
+     * Checks if a user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the currently authenticated user's UID matches the provided userId.
+     * This is the primary function for establishing document ownership.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Verifies ownership for an existing document. Used for update and delete
+     * operations to prevent acting on non-existent data.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * Validates an incoming 'Account' document on creation.
+     * Ensures the creator is the owner and that relational fields (`id`, `userId`)
+     * are consistent with the document's path.
+     */
+    function isAccountCreateValid(userId, accountId) {
+      let data = request.resource.data;
+      return isOwner(userId)
+          && data.id == accountId
+          && data.userId == userId;
+    }
+
+    /**
+     * Validates an 'Account' document on update.
+     * Enforces immutability of critical relational fields (`id`, `userId`)
+     * to prevent re-associating the document with a different path or owner.
+     */
+    function isAccountUpdateValid() {
+      let incomingData = request.resource.data;
+      let existingData = resource.data;
+      return incomingData.id == existingData.id
+          && incomingData.userId == existingData.userId;
+    }
+
+    /**
+     * Validates an incoming 'Transaction' document on creation.
+     * Ensures the creator is the owner and that relational fields (`id`, `userId`,
+     * `accountId`) are consistent with the document's path.
+     */
+    function isTransactionCreateValid(userId, accountId, transactionId) {
+      let data = request.resource.data;
+      return isOwner(userId)
+          && data.id == transactionId
+          && data.userId == userId
+          && data.accountId == accountId;
+    }
+
+    /**
+     * Validates a 'Transaction' document on update.
+     * Enforces immutability of critical relational fields (`id`, `userId`, `accountId`)
+     * to maintain data integrity.
+     */
+    function isTransactionUpdateValid() {
+      let incomingData = request.resource.data;
+      let existingData = resource.data;
+      return incomingData.id == existingData.id
+          && incomingData.userId == existingData.userId
+          && incomingData.accountId == existingData.accountId;
+    }
+
+    /**
+     * @description Secures a user's collection of financial accounts.
+     * @path /users/{userId}/accounts/{accountId}
+     * @allow (create) An authenticated user creating an account for themselves: `auth.uid == 'user_abc'`, `create /users/user_abc/accounts/acc_123`.
+     * @deny (get) An authenticated user trying to read another user's account: `auth.uid == 'user_xyz'`, `get /users/user_abc/accounts/acc_123`.
+     * @principle Restricts access to a user's own data tree and validates relational integrity on writes.
+     */
+    match /users/{userId}/accounts/{accountId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isAccountCreateValid(userId, accountId);
+      allow update: if isExistingOwner(userId) && isAccountUpdateValid();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Secures the transactions belonging to a specific account.
+     * @path /users/{userId}/accounts/{accountId}/transactions/{transactionId}
+     * @allow (list) An authenticated user listing their own transactions: `auth.uid == 'user_abc'`, `list /users/user_abc/accounts/acc_123/transactions`.
+     * @deny (update) An authenticated user trying to update another user's transaction: `auth.uid == 'user_xyz'`, `update /users/user_abc/accounts/acc_123/transactions/tx_456`.
+     * @principle Enforces inherited ownership from the parent user path and validates relational integrity.
+     */
+    match /users/{userId}/accounts/{accountId}/transactions/{transactionId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isTransactionCreateValid(userId, accountId, transactionId);
+      allow update: if isExistingOwner(userId) && isTransactionUpdateValid();
+      allow delete: if isExistingOwner(userId);
+    }
+  }
+}
